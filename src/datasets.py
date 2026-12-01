@@ -16,7 +16,7 @@ from utils.utils import *
 
 class KAISTPed(data.Dataset):
     """KAIST / DVTOD Detection Dataset Object"""
-    def __init__(self, args, condition='train', image_size=(640, 512)):
+    def __init__(self, args, condition='train', image_size=(640, 512), iou_match_thresh=0.5):
         self.args = args
         assert condition in args.dataset.OBJ_LOAD_CONDITIONS
         
@@ -27,12 +27,13 @@ class KAISTPed(data.Dataset):
         self.cond = args.dataset.OBJ_LOAD_CONDITIONS[condition]
         self.annotation = args[condition].annotation
         self._parser = LoadBox()
+        self.iou_match_thresh = iou_match_thresh
 
         cfg_size = getattr(args.dataset, 'image_size', image_size)
         self.target_w, self.target_h = int(cfg_size[0]), int(cfg_size[1])
 
-        self._annopath = os.path.join('%s', 'annotations_paired', '%s', '%s', '%s.txt')   # root/annotations_paired/<split>/<modality>/<id>.txt
-        self._imgpath = os.path.join('%s', 'images', '%s', '%s', '%s.jpg')   # root/images/<split>/<modality>/<id>.jpg  
+        self._annopath = os.path.join('%s', 'annotations_paired', '%s', '%s', '%s.txt')
+        self._imgpath = os.path.join('%s', 'images', '%s', '%s', '%s.jpg')
         
         self.ids = list()
         for line in open(os.path.join('./imageSets', self.image_set)):
@@ -55,9 +56,84 @@ class KAISTPed(data.Dataset):
         bndbox = [cur_pt / img_w if i % 2 == 0 else cur_pt / img_h for i, cur_pt in enumerate(bndbox)]
         return [min(max(v, 0.0), 1.0) for v in bndbox]
 
+    @staticmethod
+    def _compute_iou(box_a, box_b):
+        x1 = max(box_a[0], box_b[0])
+        y1 = max(box_a[1], box_b[1])
+        x2 = min(box_a[2], box_b[2])
+        y2 = min(box_a[3], box_b[3])
+        inter = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+        if inter <= 0.0:
+            return 0.0
+        area_a = max(0.0, box_a[2] - box_a[0]) * max(0.0, box_a[3] - box_a[1])
+        area_b = max(0.0, box_b[2] - box_b[0]) * max(0.0, box_b[3] - box_b[1])
+        union = area_a + area_b - inter
+        return inter / union if union > 0.0 else 0.0
+
+    def _align_modal_boxes(self, vis_raw, lwir_raw, vis_w, vis_h, lwir_w, lwir_h):
+        boxes_vis = [[0.0, 0.0, 0.0, 0.0, -1.0]]
+        boxes_lwir = [[0.0, 0.0, 0.0, 0.0, -1.0]]
+
+        vis_candidates = []
+        lwir_candidates = []
+
+        for row in vis_raw:
+            if len(row) < 5:
+                continue
+            name = row[0]
+            coords = self._parse_bbox(row[1:5], vis_w, vis_h)
+            if name == 'unpaired':
+                boxes_vis.append(coords + [1.0])
+                boxes_lwir.append([0.0, 0.0, 0.0, 0.0, 1.0])
+            else:
+                vis_candidates.append(coords)
+
+        for row in lwir_raw:
+            if len(row) < 5:
+                continue
+            name = row[0]
+            coords = self._parse_bbox(row[1:5], lwir_w, lwir_h)
+            if name == 'unpaired':
+                boxes_vis.append([0.0, 0.0, 0.0, 0.0, 2.0])
+                boxes_lwir.append(coords + [2.0])
+            else:
+                lwir_candidates.append(coords)
+
+        # Ghép cặp các object xuất hiện ở cả 2 phổ theo IoU giảm dần
+        pairs = []
+        for i, vb in enumerate(vis_candidates):
+            for j, lb in enumerate(lwir_candidates):
+                iou = self._compute_iou(vb, lb)
+                if iou >= self.iou_match_thresh:
+                    pairs.append((iou, i, j))
+        pairs.sort(key=lambda x: x[0], reverse=True)
+
+        matched_v = set()
+        matched_l = set()
+        for _, i, j in pairs:
+            if i in matched_v or j in matched_l:
+                continue
+            matched_v.add(i)
+            matched_l.add(j)
+            boxes_vis.append(vis_candidates[i] + [3.0])
+            boxes_lwir.append(lwir_candidates[j] + [3.0])
+
+        # Các box không có cặp ở phổ kia -> gán nhãn đơn phổ (1 cho vis, 2 cho lwir)
+        for i, vb in enumerate(vis_candidates):
+            if i not in matched_v:
+                boxes_vis.append(vb + [1.0])
+                boxes_lwir.append([0.0, 0.0, 0.0, 0.0, 1.0])
+
+        for j, lb in enumerate(lwir_candidates):
+            if j not in matched_l:
+                boxes_vis.append([0.0, 0.0, 0.0, 0.0, 2.0])
+                boxes_lwir.append(lb + [2.0])
+
+        return np.array(boxes_vis, dtype=np.float32), np.array(boxes_lwir, dtype=np.float32)
+
     def pull_item(self, index):
         frame_id = self.ids[index]
-        parts = frame_id[-1]                      # vd ['train', 'ID']
+        parts = frame_id[-1]
         split_id, img_id = parts[0], '/'.join(parts[1:])
 
         vis = Image.open(self._imgpath % (*frame_id[:-1], split_id, 'visible', img_id))
@@ -66,86 +142,10 @@ class KAISTPed(data.Dataset):
         vis_w, vis_h = vis.size
         lwir_w, lwir_h = lwir.size
 
-        # paired annotation
-        if self.mode == 'train': 
-            vis_boxes = list()
-            lwir_boxes = list()
+        vis_boxes = [line.strip().split(' ') for line in open(self._annopath % (*frame_id[:-1], split_id, 'visible', img_id))][1:]
+        lwir_boxes = [line.strip().split(' ') for line in open(self._annopath % (*frame_id[:-1], split_id, 'lwir', img_id))][1:]
 
-            for line in open(self._annopath % (*frame_id[:-1], split_id, 'visible', img_id)):
-                vis_boxes.append(line.strip().split(' '))
-            for line in open(self._annopath % (*frame_id[:-1], split_id, 'lwir', img_id)):
-                lwir_boxes.append(line.strip().split(' '))
-
-            vis_boxes = vis_boxes[1:]
-            lwir_boxes = lwir_boxes[1:]
-
-            boxes_vis = [[0, 0, 0, 0, -1]]
-            boxes_lwir = [[0, 0, 0, 0, -1]]
-            boxes_vis_unpaired = []
-            boxes_lwir_unpaired = []
-
-            ### add unpaired situation ###
-            for i in range(len(vis_boxes)):
-                name = vis_boxes[i][0]
-                bndbox = self._parse_bbox(vis_boxes[i][1:5], vis_w, vis_h)
-
-                if name == 'unpaired':
-                    bndbox.append(1)
-                    boxes_vis_unpaired += [bndbox]
-                    boxes_lwir_unpaired += [bndbox]
-                else:
-                    bndbox.append(3)
-                    boxes_vis += [bndbox]
-
-            for i in range(len(lwir_boxes)):
-                name = lwir_boxes[i][0]
-                bndbox = self._parse_bbox(lwir_boxes[i][1:5], lwir_w, lwir_h)
-
-                if name == 'unpaired':
-                    bndbox.append(2)
-                    boxes_vis_unpaired += [bndbox]
-                    boxes_lwir_unpaired += [bndbox]
-                else:
-                    bndbox.append(3)
-                    boxes_lwir += [bndbox]
-
-            boxes_vis += boxes_vis_unpaired
-            boxes_lwir += boxes_lwir_unpaired
-
-            boxes_vis = np.array(boxes_vis, dtype=np.float32)
-            boxes_lwir = np.array(boxes_lwir, dtype=np.float32)
-
-        else:
-            vis_boxes = list()
-            lwir_boxes = list()
-
-            for line in open(self._annopath % (*frame_id[:-1], split_id, 'visible', img_id)):
-                vis_boxes.append(line.strip().split(' '))
-            for line in open(self._annopath % (*frame_id[:-1], split_id, 'lwir', img_id)):
-                lwir_boxes.append(line.strip().split(' '))
-
-            vis_boxes = vis_boxes[1:]
-            lwir_boxes = lwir_boxes[1:]
-
-            boxes_vis = [[0, 0, 0, 0, -1]]
-            boxes_lwir = [[0, 0, 0, 0, -1]]
-
-            for i in range(len(vis_boxes)):
-                bndbox = self._parse_bbox(vis_boxes[i][1:5], vis_w, vis_h)
-                bndbox.append(1)
-                boxes_vis += [bndbox]
-
-            for i in range(len(lwir_boxes)):
-                bndbox = self._parse_bbox(lwir_boxes[i][1:5], lwir_w, lwir_h)
-                bndbox.append(2)
-                boxes_lwir += [bndbox]
-
-            boxes_vis = np.array(boxes_vis, dtype=np.float32)
-            boxes_lwir = np.array(boxes_lwir, dtype=np.float32)
-
-        if len(boxes_vis) != len(boxes_lwir):
-            raise ValueError(f'{frame_id[-1]}: so box visible ({len(boxes_vis) - 1}) khac lwir ({len(boxes_lwir) - 1}); '
-                             'file nhan visible va lwir phai co cung so dong, cung thu tu')
+        boxes_vis, boxes_lwir = self._align_modal_boxes(vis_boxes, lwir_boxes, vis_w, vis_h, lwir_w, lwir_h)
 
         # Ép cả 2 phổ về image_size = (640, 512) sau khi box đã chuẩn hóa về [0, 1]
         if vis.size != (self.target_w, self.target_h):
@@ -179,37 +179,44 @@ class KAISTPed(data.Dataset):
             boxes_vis = torch.tensor(list(map(list, boxes_vis)))
             boxes_lwir = torch.tensor(list(map(list, boxes_lwir)))
 
-        ## Set ignore flags trên hệ tọa độ chuẩn (640, 512)
+        ## Set ignore flags trên hệ tọa độ chuẩn (640, 512), chỉ check phổ có tồn tại object
         ignore = torch.zeros(boxes_vis.size(0), dtype=torch.bool)
                
         for ii, (box_vis, box_lwir) in enumerate(zip(boxes_vis, boxes_lwir)):
-            x_vis = box_vis[0] * width
-            y_vis = box_vis[1] * height
-            w_vis = (box_vis[2] - box_vis[0]) * width
-            h_vis = (box_vis[3] - box_vis[1]) * height
-
-            x_lwir = box_lwir[0] * width
-            y_lwir = box_lwir[1] * height
-            w_lwir = (box_lwir[2] - box_lwir[0]) * width
-            h_lwir = (box_lwir[3] - box_lwir[1]) * height
-
-            if x_vis < self.cond['xRng'][0] or \
-               y_vis < self.cond['xRng'][0] or \
-               x_vis + w_vis > self.cond['xRng'][1] or \
-               y_vis + h_vis > self.cond['xRng'][1] or \
-               w_vis < self.cond['wRng'][0] or \
-               w_vis > self.cond['wRng'][1] or \
-               h_vis < self.cond['hRng'][0] or \
-               h_vis > self.cond['hRng'][1] or \
-               x_lwir < self.cond['xRng'][0] or \
-               y_lwir < self.cond['xRng'][0] or \
-               x_lwir + w_lwir > self.cond['xRng'][1] or \
-               y_lwir + h_lwir > self.cond['xRng'][1] or \
-               w_lwir < self.cond['wRng'][0] or \
-               w_lwir > self.cond['wRng'][1] or \
-               h_lwir < self.cond['hRng'][0] or \
-               h_lwir > self.cond['hRng'][1]:
+            lbl = int(round(float(box_vis[4])))
+            if lbl == -1:
                 ignore[ii] = 1
+                continue
+
+            if lbl in (1, 3):
+                x_vis = box_vis[0] * width
+                y_vis = box_vis[1] * height
+                w_vis = (box_vis[2] - box_vis[0]) * width
+                h_vis = (box_vis[3] - box_vis[1]) * height
+                if x_vis < self.cond['xRng'][0] or \
+                   y_vis < self.cond['xRng'][0] or \
+                   x_vis + w_vis > self.cond['xRng'][1] or \
+                   y_vis + h_vis > self.cond['xRng'][1] or \
+                   w_vis < self.cond['wRng'][0] or \
+                   w_vis > self.cond['wRng'][1] or \
+                   h_vis < self.cond['hRng'][0] or \
+                   h_vis > self.cond['hRng'][1]:
+                    ignore[ii] = 1
+
+            if lbl in (2, 3):
+                x_lwir = box_lwir[0] * width
+                y_lwir = box_lwir[1] * height
+                w_lwir = (box_lwir[2] - box_lwir[0]) * width
+                h_lwir = (box_lwir[3] - box_lwir[1]) * height
+                if x_lwir < self.cond['xRng'][0] or \
+                   y_lwir < self.cond['xRng'][0] or \
+                   x_lwir + w_lwir > self.cond['xRng'][1] or \
+                   y_lwir + h_lwir > self.cond['xRng'][1] or \
+                   w_lwir < self.cond['wRng'][0] or \
+                   w_lwir > self.cond['wRng'][1] or \
+                   h_lwir < self.cond['hRng'][0] or \
+                   h_lwir > self.cond['hRng'][1]:
+                    ignore[ii] = 1
         
         boxes_vis[ignore, 4] = -1
         boxes_lwir[ignore, 4] = -1
