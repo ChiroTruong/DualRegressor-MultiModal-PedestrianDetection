@@ -41,12 +41,14 @@ class KAISTPed(data.Dataset):
         self.annotation = args[condition].annotation
         self._parser = LoadBox()        
 
-        self._annopath = os.path.join('%s', 'annotations_paired', '%s', '%s', '%s', '%s.txt')
+        self._annopath = os.path.join('%s', 'annotations_paired', '%s', '%s', '%s.txt')   # root/annotations_paired/<split>/<modality>/<id>.txt
 
-        self._imgpath = os.path.join('%s', 'images', '%s', '%s', '%s', '%s.jpg')  
+        self._imgpath = os.path.join('%s', 'images', '%s', '%s', '%s.jpg')   # root/images/<split>/<modality>/<id>.jpg  
         
         self.ids = list()
         for line in open(os.path.join('./imageSets', self.image_set)):
+            if not line.strip():
+                continue
             self.ids.append((self.args.path.DB_ROOT, line.strip().split('/')))
 
     def __str__(self):
@@ -60,10 +62,11 @@ class KAISTPed(data.Dataset):
     def pull_item(self, index):
         
         frame_id = self.ids[index]
-        set_id, vid_id, img_id = frame_id[-1]
+        parts = frame_id[-1]                      # vd ['train', 'ID']
+        split_id, img_id = parts[0], '/'.join(parts[1:])
 
-        vis = Image.open( self._imgpath % ( *frame_id[:-1], set_id, vid_id, 'visible', img_id ))
-        lwir = Image.open( self._imgpath % ( *frame_id[:-1], set_id, vid_id, 'lwir', img_id ) ).convert('L')
+        vis = Image.open( self._imgpath % ( *frame_id[:-1], split_id, 'visible', img_id ))
+        lwir = Image.open( self._imgpath % ( *frame_id[:-1], split_id, 'lwir', img_id ) ).convert('L')
     
         width, height = lwir.size
 
@@ -72,9 +75,9 @@ class KAISTPed(data.Dataset):
             vis_boxes = list()
             lwir_boxes = list()
 
-            for line in open(self._annopath % ( *frame_id[:-1], set_id, vid_id, 'visible', img_id )) :
+            for line in open(self._annopath % ( *frame_id[:-1], split_id, 'visible', img_id )) :
                 vis_boxes.append(line.strip().split(' '))
-            for line in open(self._annopath % ( *frame_id[:-1], set_id, vid_id, 'lwir', img_id)) :
+            for line in open(self._annopath % ( *frame_id[:-1], split_id, 'lwir', img_id)) :
                 lwir_boxes.append(line.strip().split(' '))
 
             vis_boxes = vis_boxes[1:]
@@ -128,9 +131,9 @@ class KAISTPed(data.Dataset):
             vis_boxes = list()
             lwir_boxes = list()
 
-            for line in open(self._annopath % (*frame_id[:-1], set_id, vid_id, 'visible', img_id)):
+            for line in open(self._annopath % (*frame_id[:-1], split_id, 'visible', img_id)):
                 vis_boxes.append(line.strip().split(' '))
-            for line in open(self._annopath % (*frame_id[:-1], set_id, vid_id, 'lwir', img_id)):
+            for line in open(self._annopath % (*frame_id[:-1], split_id, 'lwir', img_id)):
                 lwir_boxes.append(line.strip().split(' '))
 
             vis_boxes = vis_boxes[1:]
@@ -163,6 +166,10 @@ class KAISTPed(data.Dataset):
 
             boxes_vis = np.array(boxes_vis, dtype=np.float)
             boxes_lwir = np.array(boxes_lwir, dtype=np.float)
+
+        if len(boxes_vis) != len(boxes_lwir):
+            raise ValueError(f'{frame_id[-1]}: so box visible ({len(boxes_vis) - 1}) khac lwir ({len(boxes_lwir) - 1}); '
+                             'file nhan visible va lwir phai co cung so dong, cung thu tu')
 
         ## Apply transforms
         if self.img_transform is not None:
@@ -368,5 +375,5 @@ if __name__ == '__main__':
     draw_boxes(axes[1], boxes_lwir, labels, 2, 'green')
 
     frame_id = dataset.ids[indices.item()]
-    set_id, vid_id, img_id = frame_id[-1]
-    fig.savefig(f'{set_id}_{vid_id}_{img_id}.png')
+    split_id, img_id = frame_id[-1][0], '_'.join(frame_id[-1][1:])
+    fig.savefig(f'{split_id}_{img_id}.png')
