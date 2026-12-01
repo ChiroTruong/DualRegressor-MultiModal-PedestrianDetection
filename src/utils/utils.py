@@ -816,10 +816,20 @@ def accuracy(scores, targets, k):
 
 
 def save_checkpoint(epoch, model, optimizer, loss, jobs_dir):
-    """
-    Save model checkpoint.
-
-    :param epoch: epoch number
+    raw_model = model.module if hasattr(model, "module") else model
+    state = {
+        "epoch": epoch,
+        "epochs_since_improvement": epochs_since_improvement,
+        "loss": loss,
+        "best_loss": best_loss,
+        "model": raw_model,
+        "optimizer": optimizer,
+    }
+    torch.save(state, os.path.join(jobs_dir, "last_checkpoint.pth.tar"))
+    if is_best:
+        best_state = {k: v for k, v in state.items() if k != "optimizer"}
+        torch.save(best_state, os.path.join(jobs_dir, "best_checkpoint.pth.tar"))
+:param epoch: epoch number
     :param epochs_since_improvement: number of epochs since last improvement
     :param model: model
     :param optimizer: optimizer
