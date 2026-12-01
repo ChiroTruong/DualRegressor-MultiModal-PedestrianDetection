@@ -795,8 +795,8 @@ class MultiBoxLoss(nn.Module):
 
         # Identify priors that are positive (object/non-background)
         positive_priors = true_classes > 0  # (N, 8732)
-        positive_priors_vis = torch.logical_or(true_classes == 1, true_classes == 3 )
-        positive_priors_lwir = torch.logical_or(true_classes == 2, true_classes == 3 )
+        positive_priors_vis = (true_classes == 1)
+        positive_priors_lwir = (true_classes == 2)
 
         # LOCALIZATION LOSS #
         # Localization loss is computed only over positive (non-background) priors
@@ -821,13 +821,9 @@ class MultiBoxLoss(nn.Module):
         n_hard_negatives = self.neg_pos_ratio * n_positives  # (N)
 
         ignore_index = torch.nonzero((true_classes.view(-1) == -1), as_tuple=False)
-        pair_index = torch.nonzero((true_classes.view(-1) == 3), as_tuple=False)
         true_classes = (true_classes.view(-1)+1)
-        true_classes = _to_one_hot(true_classes,n_dims=5)[:,1:4]
+        true_classes = _to_one_hot(true_classes,n_dims=4)[:,1:3]
 
-        if len(pair_index) != 0:
-            true_classes[pair_index,1] = 1
-            true_classes[pair_index,2] = 1
 
         # First, find the loss for all priors
         conf_loss_all = self.loss_fn(predicted_scores.view(-1, n_classes), true_classes).sum(dim=1)
