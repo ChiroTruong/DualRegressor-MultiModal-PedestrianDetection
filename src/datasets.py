@@ -96,6 +96,7 @@ class KAISTPed(data.Dataset):
                 bndbox[2] = min( bndbox[2] + bndbox[0], width )
                 bndbox[3] = min( bndbox[3] + bndbox[1], height )
                 bndbox = [ cur_pt / width if i % 2 == 0 else cur_pt / height for i, cur_pt in enumerate(bndbox) ]
+                bndbox = [min(max(v, 0.0), 1.0) for v in bndbox]   # kẹp về [0,1] để box_flip không bị assert
 
                 if name == 'unpaired':
                     bndbox.append(1)
@@ -112,6 +113,7 @@ class KAISTPed(data.Dataset):
                 bndbox[2] = min( bndbox[2] + bndbox[0], width )
                 bndbox[3] = min( bndbox[3] + bndbox[1], height )
                 bndbox = [ cur_pt / width if i % 2 == 0 else cur_pt / height for i, cur_pt in enumerate(bndbox) ]
+                bndbox = [min(max(v, 0.0), 1.0) for v in bndbox]   # kẹp về [0,1] để box_flip không bị assert
 
                 if name == 'unpaired':
                     bndbox.append(2)
@@ -149,6 +151,7 @@ class KAISTPed(data.Dataset):
                 bndbox[2] = min(bndbox[2] + bndbox[0], width)
                 bndbox[3] = min(bndbox[3] + bndbox[1], height)
                 bndbox = [cur_pt / width if i % 2 == 0 else cur_pt / height for i, cur_pt in enumerate(bndbox)]
+                bndbox = [min(max(v, 0.0), 1.0) for v in bndbox]   # kẹp về [0,1] để box_flip không bị assert
 
                 bndbox.append(1)
                 boxes_vis += [bndbox]
@@ -160,6 +163,7 @@ class KAISTPed(data.Dataset):
                 bndbox[2] = min(bndbox[2] + bndbox[0], width)
                 bndbox[3] = min(bndbox[3] + bndbox[1], height)
                 bndbox = [cur_pt / width if i % 2 == 0 else cur_pt / height for i, cur_pt in enumerate(bndbox)]
+                bndbox = [min(max(v, 0.0), 1.0) for v in bndbox]   # kẹp về [0,1] để box_flip không bị assert
 
                 bndbox.append(2)
                 boxes_lwir += [bndbox]
