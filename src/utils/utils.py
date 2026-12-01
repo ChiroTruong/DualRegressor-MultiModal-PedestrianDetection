@@ -817,33 +817,31 @@ def accuracy(scores, targets, k):
 
 def save_checkpoint(epoch, model, optimizer, loss, jobs_dir):
     raw_model = model.module if hasattr(model, "module") else model
+    best_path = os.path.join(jobs_dir, "best_checkpoint.pth.tar")
+    if not hasattr(save_checkpoint, "best_loss"):
+        if os.path.exists(best_path):
+            try:
+                save_checkpoint.best_loss = torch.load(best_path, map_location="cpu").get("loss", float("inf"))
+            except Exception:
+                save_checkpoint.best_loss = float("inf")
+        else:
+            save_checkpoint.best_loss = float("inf")
+
+    is_best = loss < save_checkpoint.best_loss
+    if is_best:
+        save_checkpoint.best_loss = loss
+
     state = {
         "epoch": epoch,
         "loss": loss,
+        "best_loss": save_checkpoint.best_loss,
         "model": raw_model,
         "optimizer": optimizer,
     }
     torch.save(state, os.path.join(jobs_dir, "last_checkpoint.pth.tar"))
-    best_loss = getattr(save_checkpoint, "best_loss", float("inf"))
-    if loss < best_loss:
-        save_checkpoint.best_loss = loss
+    if is_best:
         best_state = {k: v for k, v in state.items() if k != "optimizer"}
-        torch.save(best_state, os.path.join(jobs_dir, "best_checkpoint.pth.tar"))
-:param epoch: epoch number
-    :param epochs_since_improvement: number of epochs since last improvement
-    :param model: model
-    :param optimizer: optimizer
-    :param loss: validation loss in this epoch
-    :param best_loss: best validation loss achieved so far (not necessarily in this checkpoint)
-    :param is_best: is this checkpoint the best so far?
-    """
-    state = {'epoch': epoch,
-             'loss': loss,
-             'model': model,
-             'optimizer': optimizer}
-    filename = os.path.join(jobs_dir,'checkpoint_ssd300.pth.tar{:03d}'.format(epoch))
-    torch.save(state, filename)
-
+        torch.save(best_state, best_path)
 
 class AverageMeter(object):
     """
