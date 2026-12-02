@@ -39,7 +39,7 @@ train.print_freq = 10
 train.annotation = "AR-CNN" # AR-CNN, Sanitize, Original
 
 
-train.load_model = "jobs/2026-12-02_04h17m_/last_checkpoint.pth.tar" # if you want to tune regressor of previous model: "jobs/model_name/checkpoint_ssd300.pth.tar029"
+train.load_model = "jobs/2026-12-01_16h27m_/last_checkpoint.pth.tar" # if you want to tune regressor of previous model: "jobs/model_name/checkpoint_ssd300.pth.tar029"
 train.tune_regressor_only = False
 
 # test & eval
