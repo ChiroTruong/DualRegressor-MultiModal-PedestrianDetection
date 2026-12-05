@@ -88,8 +88,11 @@ def main():
     # --- Edited ---
     # if args.exp_time is None:
     #    args.exp_time = datetime.now().strftime('%Y-%m-%d_%Hh%Mm')
+    if args.exp_time is None:
+        args.exp_time = "latest"
 
     exp_name = ('_' + args.exp_name) if args.exp_name else '_'
+
     jobs_dir = os.path.join('jobs', "latest")
     os.makedirs(jobs_dir, exist_ok=True)
     args.jobs_dir = jobs_dir
