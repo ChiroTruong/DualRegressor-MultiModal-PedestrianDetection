@@ -11,8 +11,8 @@ from utils.transforms import *
 # Dataset path
 PATH = edict()
 
-PATH.DB_ROOT = '../data/DVTOD/'
-PATH.JSON_GT_FILE = os.path.join('dvtod_annotations_test.json' )
+PATH.DB_ROOT = '../data/kaist-rgbt/'
+PATH.JSON_GT_FILE = os.path.join('kaist_annotations_test20.json' )
 
 # train
 train = edict()
@@ -25,7 +25,7 @@ train.checkpoint = None ## Load chekpoint
 train.batch_size = 2 # batch size
 
 train.start_epoch = 0  # start at this epoch
-train.epochs = 120  # number of epochs to run without early-stopping
+train.epochs = 30  # number of epochs to run without early-stopping
 train.epochs_since_improvement = 3  # number of epochs since there was an improvement in the validation metric
 train.best_loss = 100.  # assume a high loss at first
 
@@ -39,7 +39,7 @@ train.print_freq = 10
 train.annotation = "AR-CNN" # AR-CNN, Sanitize, Original
 
 
-train.load_model = "jobs/latest/last_checkpoint.pth.tar" # if you want to tune regressor of previous model: "jobs/model_name/checkpoint_ssd300.pth.tar029"
+train.load_model = "" # if you want to tune regressor of previous model: "jobs/model_name/checkpoint_ssd300.pth.tar029"
 train.tune_regressor_only = False
 
 # test & eval
